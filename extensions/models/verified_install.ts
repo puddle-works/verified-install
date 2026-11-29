@@ -41,9 +41,7 @@ import {
 } from "./_lib/github_release.ts";
 
 /** Settings fixed once per model instance by the builder, not the person running it. */
-export const GlobalArgsSchema = z.object({
-
-});
+export const GlobalArgsSchema = z.object({});
 /** The settings, as the run method receives them. */
 export type GlobalArgs = z.infer<typeof GlobalArgsSchema>;
 
@@ -193,7 +191,9 @@ interface Member {
 function safePath(path: string): string {
   const p = path.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
   if (p.startsWith("/") || p.split("/").includes("..")) {
-    throw new Refusal(`The asset holds an unsafe path "${path}", so it was not unpacked.`);
+    throw new Refusal(
+      `The asset holds an unsafe path "${path}", so it was not unpacked.`,
+    );
   }
   return p;
 }
@@ -266,7 +266,9 @@ async function zipMembers(
     at += 46 + nameLen + extraLen + commentLen;
     const path = safePath(rawName);
     const type = mode & 0o170000;
-    if (path === "" || path.endsWith("/") || (type !== 0 && type !== 0o100000)) {
+    if (
+      path === "" || path.endsWith("/") || (type !== 0 && type !== 0o100000)
+    ) {
       continue;
     }
     const m: Member = {
@@ -287,7 +289,9 @@ async function zipMembers(
           ).arrayBuffer(),
         );
       } else {
-        throw new Refusal(`The asset's zip uses compression method ${method}, which this cannot unpack.`);
+        throw new Refusal(
+          `The asset's zip uses compression method ${method}, which this cannot unpack.`,
+        );
       }
     }
     members.push(m);
@@ -318,7 +322,11 @@ async function pickBinary(
   if (binary) {
     const named = members.find((m) => m.base === binary && m.data);
     if (!named) {
-      throw new Refusal(`${asset} holds no file named ${binary}; it holds ${names || "nothing"}.`);
+      throw new Refusal(
+        `${asset} holds no file named ${binary}; it holds ${
+          names || "nothing"
+        }.`,
+      );
     }
     return { name: binary, data: named.data! };
   }
@@ -330,8 +338,12 @@ async function pickBinary(
   }
   throw new Refusal(
     executables.length === 0
-      ? `${asset} holds no executable (it holds ${names || "nothing"}); name the binary with binary.`
-      : `${asset} holds several executables (${executables.map((m) => m.base).join(", ")}); name the one to install with binary.`,
+      ? `${asset} holds no executable (it holds ${
+        names || "nothing"
+      }); name the binary with binary.`
+      : `${asset} holds several executables (${
+        executables.map((m) => m.base).join(", ")
+      }); name the one to install with binary.`,
   );
 }
 
@@ -349,11 +361,15 @@ async function get(
       headers: githubHeaders(USER_AGENT, accept, token),
     });
   } catch (err) {
-    throw new Refusal(`Could not fetch ${what}: ${err instanceof Error ? err.message : err}.`);
+    throw new Refusal(
+      `Could not fetch ${what}: ${err instanceof Error ? err.message : err}.`,
+    );
   }
   if (!res.ok) {
     await res.body?.cancel();
-    throw new Refusal(`Could not fetch ${what}: GitHub answered ${res.status}.`);
+    throw new Refusal(
+      `Could not fetch ${what}: GitHub answered ${res.status}.`,
+    );
   }
   return res;
 }
@@ -373,7 +389,13 @@ async function publishedChecksum(
   const own = perFileChecksumAsset(assets, asset.name);
   if (own) files.push(own);
   for (const file of files) {
-    const res = await get(deps, file.url, "application/octet-stream", token, file.name);
+    const res = await get(
+      deps,
+      file.url,
+      "application/octet-stream",
+      token,
+      file.name,
+    );
     const { sums } = parseChecksumsDetailed(await res.text());
     const checksum = sums[asset.name] ?? sums[`./${asset.name}`];
     if (checksum) return { checksum, source: file.name };
@@ -418,7 +440,9 @@ export async function run(
   let scratch: string | undefined;
   try {
     if (!/^[\w.-]+\/[\w.-]+$/.test(args.repo)) {
-      throw new Refusal(`"${args.repo}" is not a GitHub repository as owner/name.`);
+      throw new Refusal(
+        `"${args.repo}" is not a GitHub repository as owner/name.`,
+      );
     }
     const problem = tagProblem(args.tag);
     if (problem) throw new Refusal(problem);
@@ -431,7 +455,9 @@ export async function run(
     const res = await deps.fetch(releaseUrl, {
       headers: githubHeaders(USER_AGENT, "application/vnd.github+json", token),
     }).catch((err) => {
-      throw new Refusal(`Could not reach GitHub: ${err instanceof Error ? err.message : err}.`);
+      throw new Refusal(
+        `Could not reach GitHub: ${err instanceof Error ? err.message : err}.`,
+      );
     });
     if (res.status === 404) {
       await res.body?.cancel();
@@ -439,7 +465,9 @@ export async function run(
     }
     if (!res.ok) {
       await res.body?.cancel();
-      throw new Refusal(`Could not read the ${args.tag} release of ${args.repo}: GitHub answered ${res.status}.`);
+      throw new Refusal(
+        `Could not read the ${args.tag} release of ${args.repo}: GitHub answered ${res.status}.`,
+      );
     }
     const release = await res.json() as Record<string, unknown>;
     const canonical = canonicalFrom(release.html_url, args.repo);
@@ -467,27 +495,47 @@ export async function run(
 
     const published = await publishedChecksum(deps, assets, asset, token);
     if (!published) {
-      throw new Refusal(`The ${args.tag} release of ${args.repo} publishes no checksum for ${asset.name}, so it was not installed.`);
+      throw new Refusal(
+        `The ${args.tag} release of ${args.repo} publishes no checksum for ${asset.name}, so it was not installed.`,
+      );
     }
     record.checksum = published.checksum;
     record.checksumSource = published.source;
     const webAlgo = webCryptoAlgorithm(published.checksum.length)!;
     record.algorithm = webAlgo.toLowerCase().replace("-", "");
 
-    const download = await get(deps, asset.url, "application/octet-stream", token, asset.name);
+    const download = await get(
+      deps,
+      asset.url,
+      "application/octet-stream",
+      token,
+      asset.name,
+    );
     const bytes = new Uint8Array(await download.arrayBuffer());
     const actual = await digestHex(bytes, webAlgo);
     if (actual !== published.checksum) {
-      throw new Refusal(`${asset.name} does not match its ${record.algorithm} checksum in ${published.source} (expected ${published.checksum}, got ${actual}).`);
+      throw new Refusal(
+        `${asset.name} does not match its ${record.algorithm} checksum in ${published.source} (expected ${published.checksum}, got ${actual}).`,
+      );
     }
 
     // Attestations are keyed by SHA-256 whatever the checksums file used.
     const digest = webAlgo === "SHA-256" ? actual : await sha256Hex(bytes);
     const attRes = await deps.fetch(
       `${deps.apiBase}/repos/${canonical}/attestations/sha256:${digest}`,
-      { headers: githubHeaders(USER_AGENT, "application/vnd.github+json", token) },
+      {
+        headers: githubHeaders(
+          USER_AGENT,
+          "application/vnd.github+json",
+          token,
+        ),
+      },
     ).catch((err) => {
-      throw new Refusal(`Could not check ${asset.name}'s attestations: ${err instanceof Error ? err.message : err}.`);
+      throw new Refusal(
+        `Could not check ${asset.name}'s attestations: ${
+          err instanceof Error ? err.message : err
+        }.`,
+      );
     });
     let attestations: unknown[] = [];
     if (attRes.status === 404) {
@@ -497,7 +545,9 @@ export async function run(
         .attestations ?? [];
     } else {
       await attRes.body?.cancel();
-      throw new Refusal(`Could not check ${asset.name}'s attestations: GitHub answered ${attRes.status}, so it was not installed.`);
+      throw new Refusal(
+        `Could not check ${asset.name}'s attestations: GitHub answered ${attRes.status}, so it was not installed.`,
+      );
     }
     const types = attestations.map(predicateType);
     record.attestationTypes = types;
@@ -508,7 +558,11 @@ export async function run(
         t.startsWith(SLSA_PROVENANCE) || t.startsWith(RELEASE_ATTESTATION)
       );
       if (known.length === 0) {
-        throw new Refusal(`${asset.name} has attestations of types ${types.join(", ")}, none of which can be verified, so it was not installed.`);
+        throw new Refusal(
+          `${asset.name} has attestations of types ${
+            types.join(", ")
+          }, none of which can be verified, so it was not installed.`,
+        );
       }
       scratch = await Deno.makeTempDir({ prefix: "verified-install-" });
       const file = `${scratch}/${asset.name}`;
@@ -520,7 +574,11 @@ export async function run(
           : ["release", "verify-asset", args.tag, file, "--repo", canonical];
         const out = await deps.run("gh", argv);
         if (out.code !== 0) {
-          throw new Refusal(`${asset.name}'s ${type} attestation did not verify (${firstLine(out.stderr) || `gh exited ${out.code}`}), so it was not installed.`);
+          throw new Refusal(
+            `${asset.name}'s ${type} attestation did not verify (${
+              firstLine(out.stderr) || `gh exited ${out.code}`
+            }), so it was not installed.`,
+          );
         }
       }
       record.attestation = "verified";
@@ -531,14 +589,20 @@ export async function run(
     const dir = expandHome(args.installDir, deps.home);
     await Deno.mkdir(dir, { recursive: true });
     const target = `${dir.replace(/\/+$/, "")}/${picked.name}`;
-    const temp = `${dir.replace(/\/+$/, "")}/.${picked.name}.verified-install-${crypto.randomUUID()}`;
+    const temp = `${
+      dir.replace(/\/+$/, "")
+    }/.${picked.name}.verified-install-${crypto.randomUUID()}`;
     try {
       await Deno.writeFile(temp, picked.data, { mode: 0o755 });
       await Deno.chmod(temp, 0o755);
       await Deno.rename(temp, target);
     } catch (err) {
       await Deno.remove(temp).catch(() => {});
-      throw new Refusal(`Could not write ${target}: ${err instanceof Error ? err.message : err}.`);
+      throw new Refusal(
+        `Could not write ${target}: ${
+          err instanceof Error ? err.message : err
+        }.`,
+      );
     }
     record.installPath = target;
     record.installedAt = new Date().toISOString();
@@ -547,15 +611,18 @@ export async function run(
       target,
       args.versionArgs.split(/\s+/).filter(Boolean),
     );
-    record.versionOutput = (version.stdout.trim() || version.stderr.trim());
-    record.line = `Installed ${picked.name} from ${args.repo} ${args.tag} into ${args.installDir}: checksum verified (${record.algorithm}), attestation ${
-      record.attestation === "verified" ? "verified" : "none found"
-    }, ${firstLine(record.versionOutput) || "no version output"}.`;
+    record.versionOutput = version.stdout.trim() || version.stderr.trim();
+    record.line =
+      `Installed ${picked.name} from ${args.repo} ${args.tag} into ${args.installDir}: checksum verified (${record.algorithm}), attestation ${
+        record.attestation === "verified" ? "verified" : "none found"
+      }, ${firstLine(record.versionOutput) || "no version output"}.`;
     return [record];
   } catch (err) {
     const reason = err instanceof Refusal
       ? err.message
-      : `Stopped by an unexpected error: ${err instanceof Error ? err.message : err}.`;
+      : `Stopped by an unexpected error: ${
+        err instanceof Error ? err.message : err
+      }.`;
     return [{
       ...record,
       refused: true,
@@ -567,7 +634,9 @@ export async function run(
       installedAt: "",
     }];
   } finally {
-    if (scratch) await Deno.remove(scratch, { recursive: true }).catch(() => {});
+    if (scratch) {
+      await Deno.remove(scratch, { recursive: true }).catch(() => {});
+    }
   }
 }
 

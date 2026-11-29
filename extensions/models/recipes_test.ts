@@ -15,7 +15,10 @@ import type { InstallRecord } from "./verified_install.ts";
 
 const root = new URL("../../", import.meta.url);
 const read = async (path: string) =>
-  parse(await Deno.readTextFile(new URL(path, root))) as Record<string, unknown>;
+  parse(await Deno.readTextFile(new URL(path, root))) as Record<
+    string,
+    unknown
+  >;
 
 const REQUEST =
   "http://127.0.0.1:3002/requests/377b1276-cf00-4f5f-a59f-99a588961f57";
@@ -43,8 +46,9 @@ async function recipe() {
   const wf = await read("workflows/workflow-verified-install-recipe.yaml");
   const tags = wf.tags as Record<string, string>;
   const r = JSON.parse(tags.puddlerouterRecipe) as Recipe;
-  const steps = (wf.jobs as Array<{ steps: Array<{ task: Record<string, unknown> }> }>)
-    .flatMap((j) => j.steps);
+  const steps =
+    (wf.jobs as Array<{ steps: Array<{ task: Record<string, unknown> }> }>)
+      .flatMap((j) => j.steps);
   const whole = new RegExp(`^(?:${r.pattern})$`, "i");
   return { wf, tags, r, steps, whole };
 }
@@ -63,7 +67,10 @@ function captures(r: Recipe, whole: RegExp, text: string) {
 }
 
 function fill(template: string, data: Record<string, unknown>): string {
-  return template.replace(/\{([\w.]+)\}/g, (_w, k: string) => String(data[k] ?? ""));
+  return template.replace(
+    /\{([\w.]+)\}/g,
+    (_w, k: string) => String(data[k] ?? ""),
+  );
 }
 function render(r: Recipe, attrs: Record<string, unknown>): string {
   const list = attrs[r.each.path] as Array<Record<string, unknown>>;
@@ -142,10 +149,16 @@ Deno.test("the answer is the record's line, installed or refused", async () => {
 
 Deno.test("the manifest lists the recipe, labels it, and ships the copied code's licence", async () => {
   const m = await read("manifest.yaml");
-  assert((m.workflows as string[]).includes("workflow-verified-install-recipe.yaml"));
+  assert(
+    (m.workflows as string[]).includes("workflow-verified-install-recipe.yaml"),
+  );
   const labels = m.labels as string[];
   assert(labels.includes("puddlerouter-recipe"));
   assert(labels.includes("effects-write"));
   assert(!labels.includes("effects-read"));
-  assert((m.additionalFiles as string[]).some((f) => f.endsWith("LICENSE-github-release-install.txt")));
+  assert(
+    (m.additionalFiles as string[]).some((f) =>
+      f.endsWith("LICENSE-github-release-install.txt")
+    ),
+  );
 });

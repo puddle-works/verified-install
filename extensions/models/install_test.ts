@@ -85,7 +85,9 @@ async function zip(
       ).arrayBuffer(),
     );
     const name = enc.encode(e.name);
-    const local: Uint8Array<ArrayBuffer> = new Uint8Array(30 + name.length + comp.length);
+    const local: Uint8Array<ArrayBuffer> = new Uint8Array(
+      30 + name.length + comp.length,
+    );
     const lv = new DataView(local.buffer);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(8, 8, true);
@@ -117,7 +119,9 @@ async function zip(
   ev.setUint16(10, entries.length, true);
   ev.setUint32(12, cdSize, true);
   ev.setUint32(16, offset, true);
-  return new Uint8Array(await new Blob([...locals, ...centrals, eocd]).arrayBuffer());
+  return new Uint8Array(
+    await new Blob([...locals, ...centrals, eocd]).arrayBuffer(),
+  );
 }
 
 /** One attestation as the API returns it, with its predicate type. */
@@ -169,7 +173,9 @@ async function fake(
     fetch: (url: string) => {
       fetched.push(url);
       const r = routes[url];
-      if (!r) return Promise.resolve(new Response("Not Found", { status: 404 }));
+      if (!r) {
+        return Promise.resolve(new Response("Not Found", { status: 404 }));
+      }
       if (r.json !== undefined) {
         return Promise.resolve(
           new Response(JSON.stringify(r.json), { status: r.status ?? 200 }),
@@ -246,12 +252,15 @@ async function beads(opts: {
     },
     [`${DL}/beads/${name}`]: { body: opts.servedBytes ?? archive },
     [`${DL}/beads/checksums.txt`]: {
-      body: `${"a".repeat(sum.length)}  beads_1.3.4_linux_amd64.tar.gz\n${sum}  ${name}\n`,
+      body: `${
+        "a".repeat(sum.length)
+      }  beads_1.3.4_linux_amd64.tar.gz\n${sum}  ${name}\n`,
     },
   };
-  const attKey = `${API}/repos/gastownhall/beads/attestations/sha256:${await sha(
-    opts.servedBytes ?? archive,
-  )}`;
+  const attKey =
+    `${API}/repos/gastownhall/beads/attestations/sha256:${await sha(
+      opts.servedBytes ?? archive,
+    )}`;
   if (opts.attestationStatus) {
     routes[attKey] = { status: opts.attestationStatus, json: { message: "x" } };
   } else if (opts.attestations !== null) {
@@ -266,7 +275,11 @@ async function beads(opts: {
 
 /** denoland/deno v2.9.7 with target-triple names and per-file checksums. */
 async function deno() {
-  const archive = await zip([{ name: "deno", body: "deno binary", mode: 0o755 }]);
+  const archive = await zip([{
+    name: "deno",
+    body: "deno binary",
+    mode: 0o755,
+  }]);
   const names = [
     "deno-aarch64-apple-darwin.from-2.9.6.bsdiff",
     "deno-aarch64-apple-darwin.from-2.9.6.bsdiff.sha256sum",
@@ -395,7 +408,19 @@ Deno.test("AC2: on linux/x86_64 it picks the linux deno zip", async () => {
   assertEquals(r.assetName, linux);
 });
 
-for (const tag of ["latest", "LATEST", "^1.2", "~1.2", ">=1.0", "1.x", "1.2.X", "1.*", "1 || 2"]) {
+for (
+  const tag of [
+    "latest",
+    "LATEST",
+    "^1.2",
+    "~1.2",
+    ">=1.0",
+    "1.x",
+    "1.2.X",
+    "1.*",
+    "1 || 2",
+  ]
+) {
   Deno.test(`AC3: refuses the tag ${JSON.stringify(tag)} before any download`, async () => {
     const b = await beads();
     const f = await fake(b.routes);
@@ -423,7 +448,9 @@ Deno.test("AC3: an exact tag with an x in it is not taken for a range", async ()
   const f = await fake(b.routes);
   const r = only(await run(args({ tag: "v2.0.0-linux-x64" }), {}, f.deps));
   // It gets as far as asking GitHub for that release.
-  assertEquals(f.fetched, [`${API}/repos/steveyegge/beads/releases/tags/v2.0.0-linux-x64`]);
+  assertEquals(f.fetched, [
+    `${API}/repos/steveyegge/beads/releases/tags/v2.0.0-linux-x64`,
+  ]);
   assertStringIncludes(r.reason, "no release tagged");
 });
 
@@ -449,7 +476,10 @@ Deno.test("AC4: refuses a release with no checksum file, even though GitHub list
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, "publishes no checksum");
-  assert(!f.fetched.some((u) => u.endsWith(b.name)), "the asset was downloaded");
+  assert(
+    !f.fetched.some((u) => u.endsWith(b.name)),
+    "the asset was downloaded",
+  );
   assertEquals(await listDir(`${f.dir}/.local/bin`), []);
 });
 
@@ -553,13 +583,18 @@ Deno.test("AC6: installing twice leaves the same binary and writes two records",
     assertEquals(items[0].refused, false, items[0].reason);
   }
   assertEquals(await listDir(`${f.dir}/.local/bin`), ["bd"]);
-  assertEquals(await Deno.readTextFile(`${f.dir}/.local/bin/bd`), "#!bd binary");
+  assertEquals(
+    await Deno.readTextFile(`${f.dir}/.local/bin/bd`),
+    "#!bd binary",
+  );
 });
 
 Deno.test("the downloaded file is removed after the run, installed or refused", async () => {
   for (const ghCode of [0, 1]) {
     const b = await beads();
-    const f = await fake(b.routes, { ghCodes: { "attestation verify": ghCode } });
+    const f = await fake(b.routes, {
+      ghCodes: { "attestation verify": ghCode },
+    });
     await run(args({}), {}, f.deps);
     const gh = f.commands.find((c) => c.bin === "gh")!;
     const file = gh.args.find((a) => a.startsWith("/"))!;
@@ -619,7 +654,11 @@ Deno.test("assetName picks that file and versionArgs are passed as given", async
   };
   const f = await fake(b.routes);
   const r = only(
-    await run(args({ assetName: other, versionArgs: "version --short" }), {}, f.deps),
+    await run(
+      args({ assetName: other, versionArgs: "version --short" }),
+      {},
+      f.deps,
+    ),
   );
   assertEquals(r.refused, false, r.reason);
   assertEquals(r.assetName, other);
