@@ -120,36 +120,37 @@ Anything on this list, or anything beyond the purpose above, needs a new
 spec. Do not add it here, and do not add permissions or secrets the
 settings above do not name.
 
-## Finishing the draft
+## How it is built
 
-1. Replace the `run` stub in `extensions/models/verified_install.ts` with the
-   real behaviour. Keep the argument names: the workflow and the run form
-   depend on them.
-2. Give `ResultSchema.items` the shape of the output above, and add tests for
-   the behaviour to `extensions/models/verified_install_test.ts`. Leave the
-   generated tests as they are: they stub `run`, so they keep passing. Tests
-   of the behaviour call `run` directly with working settings.
-3. If the tests need permissions (`--allow-read`, `--allow-net`, …), add the
-   same flags to the "Test it" command in `README.md` and to the test commands
-   in `.github/workflows/ci.yml`, and, if the repo has a `Makefile`, to its
-   `test` target.
-4. `deno check` and `deno test` must pass before review.
-
-A web UI is Preact rendered on the server, written with `h()` in `.ts`,
-because the swamp registry rejects `.tsx`. The Factory's viewer works this
-way.
+- `extensions/models/verified_install.ts`: `run` does the whole install in one
+  method (the recipe calls one method), through a `Deps` object (fetch, the API
+  base, a command runner, platform, home, token) that tests replace. It never
+  throws: a refusal is a record with `refused: true` and a `line`.
+- `extensions/models/_lib/github_release.ts`: helpers copied from
+  @svendowideit/github-release-install at f75d2dd (MIT, attributed in the
+  file). Keep the copied part as it is; additions go in the marked section at
+  the end. The GitHub API's per-asset digest was removed on purpose: never
+  use it as a checksum.
+- Every known attestation type present must verify (decided with the outcome
+  owner). Attestations are looked up by SHA-256 whatever the checksums file
+  uses, under the repo's current name from the release's `html_url`.
+- Tests: `install_test.ts` (one or more per acceptance criterion, fixtures
+  shaped like the real beads v1.3.4 and deno v2.9.7 releases),
+  `recipes_test.ts` (the recipe tag as the engine reads it), and the generated
+  `verified_install_test.ts`. They need `--allow-read --allow-write`.
 
 ## Recipe
 
-These phrases were agreed for this app:
+`workflows/workflow-verified-install-recipe.yaml` answers these agreed phrases
+by calling `run` with `repo` and `tag` only (the other inputs take their
+defaults, so it installs into `~/.local/bin`):
 
 - "install steveyegge/beads v1.3.4": Installed bd from steveyegge/beads v1.3.4 into ~/.local/bin: checksum verified, the attestation result, and bd's version output.
 - "install denoland/deno v2.9.7": Installed deno from denoland/deno v2.9.7 into ~/.local/bin: checksum verified, the attestation result, and deno's version output.
 
-No recipe was drafted, so they don't reach it yet. The recipe's piece "tag" is a word, and the example phrases can't show which word it is, so the pattern has to be written by hand.
-
-If the app can answer them with one method after all, write
-`workflows/workflow-verified-install-recipe.yaml` by hand, list it in `manifest.yaml` and
-label the manifest `puddlerouter-recipe`. Readiness then checks it.
+Each answer is the record's `line`. The manifest labels it `effects-write`, so
+the router asks before it runs. A recipe has 10 s; each phrase downloads
+40–50 MB and verifies an attestation, which the outcome owner chose to time
+for real rather than redesign.
 
 <!-- END puddleworks-factory app section -->

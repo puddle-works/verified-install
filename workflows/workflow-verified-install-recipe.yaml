@@ -1,0 +1,38 @@
+id: 71a2ac5d-b4b6-4a67-b1ba-917b90e8d419
+name: "@puddleworks/verified-install-recipe"
+description: >-
+  Install a CLI from a GitHub release at the exact tag a turn names
+  ("install steveyegge/beads v1.3.4") into ~/.local/bin, only after its
+  checksum matches and its attestation, when it has one, verifies. The
+  puddlerouterRecipe tag is the recipe @puddleworks/recipes reads: the phrasing
+  it matches (held to the whole turn), the data to show and how. It calls the
+  same method as this workflow's one step, so running this workflow by hand
+  does the same install. run writes, so the recipe asks once before it runs.
+version: 1
+tags:
+  maxReruns: "3"
+  maxWallClock: "5m"
+  puddlerouterRecipe: '{"id":"verified-install","pattern":"install ([\\w.-]+/[\\w.-]+) ([\\w.-]+?)[?.!]?","inputs":{"repo":{"capture":1,"as":"repo"},"tag":{"capture":2,"as":"word"}},"extension":"@puddleworks/verified-install","dataName":"result","each":{"path":"items","line":"{line}"},"template":"{lines}","empty":"Nothing was installed.","source":{"url":"http://127.0.0.1:3002/requests/377b1276-cf00-4f5f-a59f-99a588961f57","version":3}}'
+inputs:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: The GitHub repository, as owner/name.
+    tag:
+      type: string
+      description: The exact release tag, such as v1.3.4.
+  required:
+    - repo
+    - tag
+jobs:
+  - name: main
+    steps:
+      - name: install
+        task:
+          type: model_method
+          modelIdOrName: verified-install-model
+          methodName: run
+          inputs:
+            repo: ${{ inputs.repo }}
+            tag: ${{ inputs.tag }}
