@@ -1,0 +1,60 @@
+id: 1363d872-a334-476c-8db5-7ae0697c7926
+name: "@puddleworks/verified-install"
+description: "Install a CLI from a GitHub repository's release at an exact tag, only after its checksum matches and its GitHub attestation, when one exists, verifies, and record what was installed."
+version: 1
+tags:
+  puddle: "true"
+  maxReruns: "5"
+  maxWallClock: "30m"
+
+inputs:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: "The GitHub repository, as owner/name, whose release holds the CLI."
+    tag:
+      type: string
+      description: "The exact release tag, such as v1.3.4. latest and version ranges are refused."
+    assetName:
+      type: string
+      description: "The release file to install. Blank picks the file for this machine's OS and architecture."
+      default: ""
+    binary:
+      type: string
+      description: "The binary to install from the file. Blank uses the repository's name."
+      default: ""
+    installDir:
+      type: string
+      description: "Where the binary is installed, with mode 755."
+      default: "~/.local/bin"
+    versionArgs:
+      type: string
+      description: "The arguments that make the installed binary print its version."
+      default: "--version"
+  required:
+    - repo
+    - tag
+
+jobs:
+  - name: main
+    description: "Run verified-install once with the user's inputs."
+    dependsOn: []
+    weight: 0
+    steps:
+      - name: run
+        description: "One install record: repository, tag, file name, checksum and its algorithm, attestation result (verified or none found), install path, the binary's version output and the time. A refused install records why and installs nothing."
+        dependsOn: []
+        weight: 0
+        allowFailure: false
+        task:
+          type: model_method
+          modelIdOrName: verified-install-model
+          methodName: run
+          inputs:
+            repo: ${{ inputs.repo }}
+            tag: ${{ inputs.tag }}
+            assetName: ${{ inputs.assetName }}
+            binary: ${{ inputs.binary }}
+            installDir: ${{ inputs.installDir }}
+            versionArgs: ${{ inputs.versionArgs }}

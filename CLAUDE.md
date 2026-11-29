@@ -77,3 +77,79 @@ It holds one puddle: one extension with one bounded purpose.
 
 [adr]: https://github.com/puddle-works/puddleworks-apps/blob/main/docs/adr/ADR-004-one-repo-per-puddle.md
 [ui]: https://github.com/puddle-works/puddleworks-capture/blob/main/docs/adr/ADR-006-preact-on-the-server.md
+
+<!-- BEGIN puddleworks-factory app section -->
+# verified-install
+
+Install a pinned CLI with verification. Built by puddleworks-factory from the app spec `verified-install`;
+the specification below was agreed before it was handed over.
+
+Spec: [where it was agreed](http://127.0.0.1:3002/requests/377b1276-cf00-4f5f-a59f-99a588961f57), version 2, hash `1d8ebc349715d9a9870abb50ad53cb550c92f3b4f78f1dae11fc05c3c4953ab9`.
+
+## Bounded purpose
+
+Install a CLI from a GitHub repository's release at an exact tag, only after its checksum matches and its GitHub attestation, when one exists, verifies, and record what was installed.
+
+## Inputs (the run form)
+
+- `repo` (string, required) — The GitHub repository, as owner/name, whose release holds the CLI.
+- `tag` (string, required) — The exact release tag, such as v1.3.4. latest and version ranges are refused.
+- `assetName` (string, empty) — The release file to install. Blank picks the file for this machine's OS and architecture.
+- `binary` (string, empty) — The binary to install from the file. Blank uses the repository's name.
+- `installDir` (string, `"~/.local/bin"`) — Where the binary is installed, with mode 755.
+- `versionArgs` (string, `"--version"`) — The arguments that make the installed binary print its version.
+
+## Settings (set once per model instance)
+
+None.
+
+## Output
+
+One install record: repository, tag, file name, checksum and its algorithm, attestation result (verified or none found), install path, the binary's version output and the time. A refused install records why and installs nothing.
+
+## Out of scope
+
+- Installing from "latest" or choosing a version automatically
+- Install scripts such as swamp.club's install.sh
+- Package managers (npm, Homebrew, apt) and npm provenance
+- Releases with no checksums file: they are refused, not installed
+- Private repositories needing extra credentials beyond gh's sign-in
+- Uninstalling or upgrading on a schedule
+
+Anything on this list, or anything beyond the purpose above, needs a new
+spec. Do not add it here, and do not add permissions or secrets the
+settings above do not name.
+
+## Finishing the draft
+
+1. Replace the `run` stub in `extensions/models/verified_install.ts` with the
+   real behaviour. Keep the argument names: the workflow and the run form
+   depend on them.
+2. Give `ResultSchema.items` the shape of the output above, and add tests for
+   the behaviour to `extensions/models/verified_install_test.ts`. Leave the
+   generated tests as they are: they stub `run`, so they keep passing. Tests
+   of the behaviour call `run` directly with working settings.
+3. If the tests need permissions (`--allow-read`, `--allow-net`, …), add the
+   same flags to the "Test it" command in `README.md` and to the test commands
+   in `.github/workflows/ci.yml`, and, if the repo has a `Makefile`, to its
+   `test` target.
+4. `deno check` and `deno test` must pass before review.
+
+A web UI is Preact rendered on the server, written with `h()` in `.ts`,
+because the swamp registry rejects `.tsx`. The Factory's viewer works this
+way.
+
+## Recipe
+
+These phrases were agreed for this app:
+
+- "install steveyegge/beads v1.3.4": Installed bd from steveyegge/beads v1.3.4 into ~/.local/bin: checksum verified, the attestation result, and bd's version output.
+- "install denoland/deno v2.9.7": Installed deno from denoland/deno v2.9.7 into ~/.local/bin: checksum verified, the attestation result, and deno's version output.
+
+No recipe was drafted, so they don't reach it yet. The recipe's piece "tag" is a word, and the example phrases can't show which word it is, so the pattern has to be written by hand.
+
+If the app can answer them with one method after all, write
+`workflows/workflow-verified-install-recipe.yaml` by hand, list it in `manifest.yaml` and
+label the manifest `puddlerouter-recipe`. Readiness then checks it.
+
+<!-- END puddleworks-factory app section -->

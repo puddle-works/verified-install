@@ -1,0 +1,14 @@
+manifestVersion: 1
+name: "@puddleworks/verified-install"
+version: "2026.11.29.1"
+description: "Install a CLI from a GitHub repository's release at an exact tag, only after its checksum matches and its GitHub attestation, when one exists, verifies, and record what was installed."
+repository: "https://github.com/puddle-works/verified-install"
+license: MIT
+visibility: private
+additionalFiles:
+  - README.md
+  - LICENSE
+models:
+  - verified_install.ts
+workflows:
+  - workflow-verified-install.yaml

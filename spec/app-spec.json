@@ -1,0 +1,94 @@
+{
+  "apiVersion": "puddleworks.dev/app-spec/v1",
+  "kind": "AppSpec",
+  "name": "verified-install",
+  "title": "Install a pinned CLI with verification",
+  "specification": {
+    "purpose": "Install a CLI from a GitHub repository's release at an exact tag, only after its checksum matches and its GitHub attestation, when one exists, verifies, and record what was installed.",
+    "inputs": [
+      {
+        "name": "repo",
+        "type": "string",
+        "description": "The GitHub repository, as owner/name, whose release holds the CLI.",
+        "required": true
+      },
+      {
+        "name": "tag",
+        "type": "string",
+        "description": "The exact release tag, such as v1.3.4. latest and version ranges are refused.",
+        "required": true
+      },
+      {
+        "name": "assetName",
+        "type": "string",
+        "description": "The release file to install. Blank picks the file for this machine's OS and architecture.",
+        "required": false,
+        "default": ""
+      },
+      {
+        "name": "binary",
+        "type": "string",
+        "description": "The binary to install from the file. Blank uses the repository's name.",
+        "required": false,
+        "default": ""
+      },
+      {
+        "name": "installDir",
+        "type": "string",
+        "description": "Where the binary is installed, with mode 755.",
+        "required": false,
+        "default": "~/.local/bin"
+      },
+      {
+        "name": "versionArgs",
+        "type": "string",
+        "description": "The arguments that make the installed binary print its version.",
+        "required": false,
+        "default": "--version"
+      }
+    ],
+    "output": "One install record: repository, tag, file name, checksum and its algorithm, attestation result (verified or none found), install path, the binary's version output and the time. A refused install records why and installs nothing.",
+    "outOfScope": [
+      "Installing from \"latest\" or choosing a version automatically",
+      "Install scripts such as swamp.club's install.sh",
+      "Package managers (npm, Homebrew, apt) and npm provenance",
+      "Releases with no checksums file: they are refused, not installed",
+      "Private repositories needing extra credentials beyond gh's sign-in",
+      "Uninstalling or upgrading on a schedule"
+    ],
+    "settings": [],
+    "recipe": {
+      "examples": [
+        {
+          "phrase": "install steveyegge/beads v1.3.4",
+          "answer": "Installed bd from steveyegge/beads v1.3.4 into ~/.local/bin: checksum verified, the attestation result, and bd's version output."
+        },
+        {
+          "phrase": "install denoland/deno v2.9.7",
+          "answer": "Installed deno from denoland/deno v2.9.7 into ~/.local/bin: checksum verified, the attestation result, and deno's version output."
+        }
+      ],
+      "pieces": [
+        {
+          "name": "repo",
+          "shape": "repo"
+        },
+        {
+          "name": "tag",
+          "shape": "word"
+        }
+      ],
+      "whenEmpty": "Nothing was installed."
+    },
+    "recordedBy": "Mark Ellens",
+    "recordedAt": "2026-11-29T13:56:11.928Z"
+  },
+  "delivery": {
+    "method": "packaged_script"
+  },
+  "source": {
+    "url": "http://127.0.0.1:3002/requests/377b1276-cf00-4f5f-a59f-99a588961f57",
+    "version": 2,
+    "specHash": "1d8ebc349715d9a9870abb50ad53cb550c92f3b4f78f1dae11fc05c3c4953ab9"
+  }
+}
