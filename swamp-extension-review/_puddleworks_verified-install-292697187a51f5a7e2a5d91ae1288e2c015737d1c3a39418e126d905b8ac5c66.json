@@ -1,0 +1,82 @@
+{
+  "extension": "@puddleworks/verified-install",
+  "version": "2026.12.22.2",
+  "reviewedAt": "2026-12-22T10:42:28Z",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pass",
+      "note": "Unchanged in the delta: token from GITHUB_TOKEN/GH_TOKEN/gh auth token, only its source reported; nothing secret logged or written. The tracked vault file holds only id, name, type and auto_generate config, no key material."
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "pass",
+      "note": "Unchanged: entry log 'Installing {repo} at {tag}' and the record line on exit."
+    },
+    {
+      "id": "error-handling",
+      "verdict": "pass",
+      "note": "New refusals (binary name, final-path check, packaged formats) go through Refusal records; run still never throws. A 300-character binary name is refused by the OS write error with nothing left behind."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "68/68 extension tests and 2/2 .claude tests pass at f0d7a77 on deno 2.9.9 with unrestricted --allow-run. spec/acceptance.json: 26 entries, 26 unique, all real passing tests, AC1-AC6 each covered; AC5 has its own new test. New runCmd tests cover a forked child, a TERM-ignoring shell and kept output. These two kill tests fail under --allow-run=sleep,cat,sh,pgrep (group kill refused) and leave sleeps behind, so the move to unrestricted --allow-run in Makefile, CI and README is needed by the tests."
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "pass",
+      "note": "M2 judged on the new runCmd (github_release.ts:555-679), timeoutMs 500, unrestricted run: plain sleep under sh, forked child holding the pipe, TERM-ignoring busy loop and TERM-ignoring shell with child all return at ~0.5-1.5 s with code 124 and no leftover process; output written before the limit is kept. Remaining edges, all documented in ADR 4 or minor: a child started with setsid escapes the group kill; a command that exits normally after forking a daemon is not timed out, so the daemon stays; under a restricted run list the group signal is refused, the command itself is still killed on time, but a forked child survives (probe: sleep outlived the timeout). The install is verified before any of these run, so none installs an unverified binary."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "pass",
+      "note": "Unchanged: per_page=100 attestation lookup, exact-tag release lookup, rename followed from html_url."
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pass",
+      "note": "Scratch dir still removed in finally; timers cleared after each race; pipes cancelled, not awaited. No vi-test- or verified-install- dirs left in /tmp after tests and probes."
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pass",
+      "note": "M1 judged on the new code: binary must match ^[\\w][\\w.+-]*$ (verified_install.ts:324) and the final target's parent must equal installDir (:618-627). Probes refused /../../x, ../x, /tmp/x, a/b, .., .hidden, a\\b, NUL, newline, -rf, Unicode lookalikes (fi ligature, U+2215 slash); nothing was written outside installDir. An existing symlink at the target is replaced by rename, not followed (its outside target was never created). A symlinked installDir writes into its real directory, which is the directory the caller chose. Archive members: ../tool refused as unsafe; non-ASCII or dot-leading members refused by the final-path rule (author's judgement; it can refuse a legitimate non-ASCII binary name, low). L3: .lz4 .Z .lzma .lz .deb .rpm .dmg .pkg .msi .apk .AppImage refused case-insensitively; .exe .bin .sh still install as raw, as intended."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "pass",
+      "note": "Unchanged RunArgsSchema; binary now constrained at use."
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pass",
+      "note": "Unchanged: result lifetime infinite, garbageCollection 20."
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "na",
+      "note": "Single install action by design; uninstall and scheduled upgrades are out of scope in spec v3."
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "pass",
+      "note": "Checksum and every known attestation type still verified before pickBinary and the write; the name checks run before anything is written. No path found that installs without a matching published checksum."
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pass",
+      "note": "Recipe step unchanged: verified-install-model."
+    },
+    {
+      "id": "data-access",
+      "verdict": "pass",
+      "note": "Writes only the result resource."
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "pass",
+      "note": "manifest and model at 2026.12.22.2; identity upgrade entry for 2026.12.22.2 added (verified_install.ts:719-726); dry run shows no upgrade warning."
+    }
+  ]
+}
