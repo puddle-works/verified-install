@@ -28,7 +28,7 @@ import {
   RunArgsSchema,
   VERSION_TIMEOUT_MS,
 } from "./verified_install.ts";
-import { runCmd } from "./_lib/github_release.ts";
+import { KILL_GRACE_MS, runCmd } from "./_lib/github_release.ts";
 
 const API = "https://api.example";
 const DL = "https://dl.example";
@@ -829,4 +829,96 @@ Deno.test("each run logs its start and its answer", async () => {
   }, f.deps);
   assertEquals(logged[0], "Installing steveyegge/beads at v1.3.4");
   assertStringIncludes(logged[1], "Installed bd from steveyegge/beads v1.3.4");
+});
+
+for (
+  const binary of [
+    "/../../escaped",
+    "../escaped",
+    "a/b",
+    "a\\b",
+    "..",
+    ".hidden",
+  ]
+) {
+  Deno.test(`binary ${JSON.stringify(binary)} is refused and nothing is written outside installDir`, async () => {
+    const bytes = enc.encode("#!raw tool binary");
+    const name = "tool_1.0.0_darwin_arm64";
+    await using f = await fake(await single(name, bytes));
+    const installDir = `${f.dir}/a/b/bin`;
+    const r = only(
+      await run(toolArgs({ assetName: name, binary, installDir }), {}, f.deps),
+    );
+    assertEquals(r.refused, true);
+    assertStringIncludes(r.reason, "not a plain file name");
+    assertEquals(await listDir(f.dir), []);
+    assertEquals(r.installPath, "");
+  });
+}
+
+for (const ext of ["lz4", "Z", "lzma", "deb", "dmg", "rpm", "pkg"]) {
+  Deno.test(`a .${ext} asset is refused, not installed as a binary`, async () => {
+    const name = `tool_1.0.0_darwin_arm64.${ext}`;
+    await using f = await fake(await single(name, enc.encode("packed")));
+    const r = only(await run(toolArgs({ assetName: name }), {}, f.deps));
+    assertEquals(r.refused, true);
+    assertStringIncludes(r.reason, "cannot unpack");
+    assertEquals(await listDir(`${f.dir}/.local/bin`), []);
+  });
+}
+
+Deno.test("AC5: a verified attestation is recorded with every type found", async () => {
+  const b = await beads({ attestations: [SPDX, SLSA] });
+  await using f = await fake(b.routes);
+  const r = only(await run(args({}), {}, f.deps));
+  assertEquals(r.refused, false, r.reason);
+  assertEquals(r.attestation, "verified");
+  assertEquals(r.attestationTypes, [SPDX, SLSA]);
+  assertStringIncludes(r.line, "attestation verified");
+  // Only the SLSA one is checked with gh; the SBOM decides nothing.
+  const gh = f.commands.filter((c) => c.bin === "gh");
+  assertEquals(gh.map((c) => c.args.slice(0, 2).join(" ")), [
+    "attestation verify",
+  ]);
+});
+
+/** Whether no process matches `pattern`, allowing up to 2 s for killed ones to be reaped. */
+async function gone(pattern: string): Promise<boolean> {
+  for (let i = 0; i < 20; i++) {
+    const out = await new Deno.Command("pgrep", { args: ["-f", pattern] })
+      .output();
+    if (new TextDecoder().decode(out.stdout).trim() === "") return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+
+Deno.test("runCmd kills a forked child and returns at the time limit", async () => {
+  const started = Date.now();
+  const r = await runCmd("sh", ["-c", "sleep 7.31 & wait"], { timeoutMs: 300 });
+  assertEquals(r.timedOut, true);
+  assertEquals(r.code, 124);
+  assert(Date.now() - started < 300 + 2 * KILL_GRACE_MS + 1_000);
+  assert(await gone("sleep 7.31"), "the forked sleep outlived the timeout");
+});
+
+Deno.test("runCmd kills a command that ignores SIGTERM", async () => {
+  const started = Date.now();
+  const r = await runCmd("sh", [
+    "-c",
+    "trap '' TERM; sleep 7.32 & wait; sleep 7.32",
+  ], {
+    timeoutMs: 300,
+  });
+  assertEquals(r.timedOut, true);
+  assert(Date.now() - started < 300 + 2 * KILL_GRACE_MS + 1_000);
+  assert(await gone("sleep 7.32"), "a process outlived SIGKILL");
+});
+
+Deno.test("runCmd keeps output written before the time limit", async () => {
+  const r = await runCmd("sh", ["-c", "echo early; sleep 7.33"], {
+    timeoutMs: 300,
+  });
+  assertEquals(r.timedOut, true);
+  assertEquals(r.stdout, "early\n");
 });

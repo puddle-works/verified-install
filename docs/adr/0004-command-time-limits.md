@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted, 2026-12-22 (first code review, finding C1-2).
+Accepted, 2026-12-22 (first code review, finding C1-2; tightened after the
+second review, finding M2).
 
 ## Context
 
@@ -15,6 +16,12 @@ limit, after the install had already happened.
 ## Decision
 
 - Every command runs with stdin closed.
+- A command with a time limit runs in its own process group. When the time is
+  up, the whole group is sent SIGTERM, then SIGKILL after one second if it is
+  still there, and the group is sent SIGKILL even when the command itself has
+  gone, so a child it forked cannot keep running. Output read so far is kept,
+  and the pipes are no longer waited on, so a child that holds them open
+  cannot delay the result.
 - The version command gets 10 seconds. One that runs longer is stopped and its
   `versionOutput` says it did not finish in time. The install is kept: by
   then the checksum and attestations have been verified and the file is in
@@ -29,4 +36,10 @@ limit, after the install had already happened.
   timed out even though it works.
 - A slow network or Sigstore outage longer than 2 minutes refuses installs
   that have attestations.
-- Stopping uses SIGTERM; a command that ignores it can still delay the run.
+- A timed-out command returns within its limit plus about two seconds, even
+  when it ignores SIGTERM or forks children.
+- Signalling the process group needs Deno's unrestricted run permission
+  (`--allow-run` with no list). Where only named commands may run, Deno
+  refuses the group signal; the command itself is still killed and the result
+  still returns on time, but a child it forked can be left running.
+- A child that starts its own process group escapes the group signal.

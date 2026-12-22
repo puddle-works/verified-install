@@ -47,8 +47,7 @@
         "AC5: every known type must verify: SLSA passing does not cover a failing release attestation",
         "AC5: attestations of unknown types only are refused",
         "AC5: a SHA-512 checksums file still finds the attestation by SHA-256",
-        "AC1: installs bd from steveyegge/beads v1.3.4, verified, and records it",
-        "AC2: installs deno from denoland/deno v2.9.7 via its .sha256sum"
+        "AC5: a verified attestation is recorded with every type found"
       ]
     },
     {

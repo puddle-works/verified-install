@@ -16,10 +16,14 @@ cannot run, and recorded as installed.
 ## Decision
 
 Only `.tar.gz`, `.tgz` and `.zip` are unpacked. Any other file is installed as
-it is, except a file ending in `.gz`, `.xz`, `.bz2`, `.zst`, `.tar`, `.7z` or
-`.rar`, which is refused with a reason that suggests naming another file with
-`assetName`. This applies whether the file was named or picked automatically.
-The copied patterns are left unchanged, so the refusal sits in one place.
+it is, except a compressed or packaged file, which is refused with a reason
+that suggests naming another file with `assetName`: `.gz`, `.bz2`, `.xz`,
+`.zst`, `.lz4`, `.lzma`, `.lz`, `.Z`, `.7z`, `.rar`, `.tar`, and the package
+and disk-image formats `.deb`, `.rpm`, `.dmg`, `.pkg`, `.msi`, `.apk` and
+`.AppImage` (matched without regard to case). This applies whether the file
+was named or picked automatically. The copied patterns are left unchanged, so
+the refusal sits in one place. The list was widened after the second code
+review (finding L3).
 
 ## Consequences
 

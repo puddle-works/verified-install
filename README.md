@@ -43,14 +43,19 @@ before installing, because it writes to `~/.local/bin`.
 5. The binary is the file named in `binary`, or else the one named after the
    repository, or else the archive's only executable. Archives with absolute
    or `..` paths are refused. Only `.tar.gz`, `.tgz` and `.zip` are unpacked;
-   any other file is installed as it is, except a bare compressed file
-   (`.gz`, `.xz`, `.bz2`, `.zst`, `.tar`, `.7z`, `.rar`), which is refused.
+   any other file is installed as it is, except a compressed or packaged file
+   (such as `.gz`, `.xz`, `.lz4`, `.Z`, `.deb` or `.dmg`; see
+   [ADR 3](docs/adr/0003-refuse-bare-compressed-assets.md)), which is refused.
+   A `binary` that is not a plain file name (with `/`, `\`, `..` or a leading
+   dot) is refused, so nothing is written outside the install directory. A
+   file of the same name already there is replaced.
 6. It is written to the install directory (created if missing) as a temp file,
    made 755 and renamed into place, so a failure leaves the directory as it
    was. Its version command's output is recorded. The version command gets
    no input and 10 seconds; one that runs longer is stopped and recorded as
    timed out, and the install stands. Each `gh` attestation check gets 2
-   minutes.
+   minutes. A command over its limit is stopped with its whole process group
+   (SIGTERM, then SIGKILL).
 
 A refused install is a record with `refused: true` and the reason, not a failed
 step: the workflow run succeeds and the record says why nothing was installed.
@@ -89,12 +94,21 @@ Test it:
 ```bash
 DENO=$(swamp doctor extensions --json | jq -r '.denoPath')
 $DENO check extensions/models/*.ts
-$DENO test --allow-read --allow-write --allow-run=sleep,cat extensions/models/
+$DENO test --allow-read --allow-write --allow-run extensions/models/
 ```
 
 CI (`.github/workflows/ci.yml`) runs the tests and a publish dry run. The
 dry run needs two repository secrets, `SWAMP_API_KEY` and
 `SWAMP_SIGNIN_TOKEN`: `swamp auth token create` prints both.
+
+## Decisions
+
+The significant design decisions are recorded in [docs/adr](docs/adr):
+[checksums](docs/adr/0001-require-a-published-checksum.md),
+[attestations](docs/adr/0002-attestation-checking.md),
+[compressed assets](docs/adr/0003-refuse-bare-compressed-assets.md),
+[command time limits](docs/adr/0004-command-time-limits.md) and
+[the copied helpers](docs/adr/0005-copy-release-helpers-with-attribution.md).
 
 ## Credits
 

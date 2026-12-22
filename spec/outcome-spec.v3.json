@@ -91,7 +91,18 @@
           "shape": "word"
         }
       ],
-      "whenEmpty": "Nothing was installed."
+      "whenEmpty": "Nothing was installed.",
+      "candidateExtensions": [
+        "@svendowideit/github-release-install"
+      ]
+    },
+    "effects": {
+      "kind": "write",
+      "changes": [
+        "Downloads a release asset to a temporary directory",
+        "Writes the installed binary into the install directory (~/.local/bin by default), replacing one of the same name",
+        "Writes an install record to swamp data"
+      ]
     }
   },
   "agreement": {

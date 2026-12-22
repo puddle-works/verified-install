@@ -552,45 +552,89 @@ export type CommandRunner = (
   opts?: { timeoutMs?: number },
 ) => Promise<CommandResult>;
 
+/** How long a timed-out command gets after SIGTERM before SIGKILL. */
+export const KILL_GRACE_MS = 1_000;
+
+/** A stream read to the end in the background; `cancel` stops reading and keeps what came. */
+function collect(stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  const done = (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+      }
+    } catch {
+      // cancelled or broken pipe: keep what was read
+    }
+  })();
+  const text = () => {
+    const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    let at = 0;
+    for (const c of chunks) {
+      all.set(c, at);
+      at += c.length;
+    }
+    return new TextDecoder().decode(all);
+  };
+  const cancel = async () => {
+    await reader.cancel().catch(() => {});
+    await done;
+  };
+  return { done, text, cancel };
+}
+
+/** Resolves after `ms`; `clear` stops the timer so nothing is left pending. */
+function delay(ms: number) {
+  let id: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<"timeout">((resolve) => {
+    id = setTimeout(() => resolve("timeout"), ms);
+  });
+  return { promise, clear: () => clearTimeout(id) };
+}
+
+/** Signal a command's whole process group, or just the command when that fails. */
+function killGroup(child: Deno.ChildProcess, sig: Deno.Signal) {
+  try {
+    Deno.kill(-child.pid, sig);
+  } catch {
+    try {
+      child.kill(sig);
+    } catch {
+      // already gone
+    }
+  }
+}
+
 /**
  * Run a command, capturing stdout/stderr; a missing binary is code 127. Stdin
- * is closed, so a command waiting for input sees end of file. With
- * `timeoutMs`, a command still running then is sent SIGTERM and the result is
- * code 124 with `timedOut` set.
+ * is closed, so a command waiting for input sees end of file.
+ *
+ * With `timeoutMs`, the command runs in its own process group. If it, or
+ * anything it started that still holds its output open, is running when the
+ * time is up, the group is sent SIGTERM, then SIGKILL after
+ * {@link KILL_GRACE_MS}; the output read so far is kept and the pipes are no
+ * longer waited on. The result is code 124 with `timedOut` set.
  */
 export async function runCmd(
   bin: string,
   args: string[],
   opts: { timeoutMs?: number } = {},
 ): Promise<CommandResult> {
-  const signal = opts.timeoutMs === undefined
-    ? undefined
-    : AbortSignal.timeout(opts.timeoutMs);
+  let child: Deno.ChildProcess;
   try {
     // only sources for the host platform and the gh token; argv is fixed by the
     // caller and never shell-interpolated (see README "External commands").
     // swamp-quality-ignore deno-command: `uname` and the optional `gh` CLI are the
-    const proc = new Deno.Command(bin, {
+    child = new Deno.Command(bin, {
       args,
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
-      signal,
-    });
-    const out = await proc.output();
-    if (signal?.aborted) {
-      return {
-        stdout: new TextDecoder().decode(out.stdout),
-        stderr: `timed out after ${opts.timeoutMs! / 1000} s`,
-        code: 124,
-        timedOut: true,
-      };
-    }
-    return {
-      stdout: new TextDecoder().decode(out.stdout),
-      stderr: new TextDecoder().decode(out.stderr),
-      code: out.code,
-    };
+      detached: opts.timeoutMs !== undefined,
+    }).spawn();
   } catch (err) {
     return {
       stdout: "",
@@ -598,6 +642,40 @@ export async function runCmd(
       code: 127,
     };
   }
+  const out = collect(child.stdout);
+  const err = collect(child.stderr);
+  const finished = Promise.all([child.status, out.done, err.done]);
+  if (opts.timeoutMs === undefined) {
+    const [status] = await finished;
+    return { stdout: out.text(), stderr: err.text(), code: status.code };
+  }
+  const limit = delay(opts.timeoutMs);
+  const first = await Promise.race([finished, limit.promise]);
+  limit.clear();
+  if (first !== "timeout") {
+    return { stdout: out.text(), stderr: err.text(), code: first[0].code };
+  }
+  killGroup(child, "SIGTERM");
+  const grace = delay(KILL_GRACE_MS);
+  const exited = await Promise.race([child.status, grace.promise]);
+  grace.clear();
+  if (exited === "timeout") {
+    killGroup(child, "SIGKILL");
+    const last = delay(KILL_GRACE_MS);
+    await Promise.race([child.status, last.promise]);
+    last.clear();
+  } else {
+    // The command is gone; make sure nothing it started outlives it.
+    killGroup(child, "SIGKILL");
+  }
+  await out.cancel();
+  await err.cancel();
+  return {
+    stdout: out.text(),
+    stderr: `timed out after ${opts.timeoutMs / 1000} s`,
+    code: 124,
+    timedOut: true,
+  };
 }
 
 /** Where a resolved token came from — reported to the user, never the value. */

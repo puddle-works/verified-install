@@ -142,6 +142,13 @@ export const VERSION_TIMEOUT_MS = 10_000;
 /** How long one `gh` attestation check may run. */
 export const GH_TIMEOUT_MS = 120_000;
 
+/**
+ * Files that are compressed or packaged, not a binary: installing their bytes
+ * would leave a file that cannot run. Only .tar.gz, .tgz and .zip are unpacked.
+ */
+const COMPRESSED =
+  /\.(gz|bz2|xz|zst|lz4|lzma|lz|z|7z|rar|tar|deb|rpm|dmg|pkg|msi|apk|appimage)$/;
+
 /** Why an install stopped, said to the person; nothing has been installed. */
 class Refusal extends Error {}
 
@@ -313,13 +320,19 @@ async function pickBinary(
   binary: string,
   repoName: string,
 ): Promise<{ name: string; data: Uint8Array }> {
+  // The name becomes a path under installDir, so it must be one plain file name.
+  if (binary && !/^[\w][\w.+-]*$/.test(binary)) {
+    throw new Refusal(
+      `"${binary}" is not a plain file name (no /, \\ or .. and nothing hidden), so it was not installed.`,
+    );
+  }
   const lower = asset.toLowerCase();
   const isTar = lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
   const isZip = lower.endsWith(".zip");
   if (!isTar && !isZip) {
     // A bare .gz is compressed, not a binary: installing its bytes would leave
     // a file that cannot run.
-    if (/\.(gz|bz2|xz|zst|7z|rar|tar)$/.test(lower)) {
+    if (COMPRESSED.test(lower)) {
       throw new Refusal(
         `${asset} is a compressed file this cannot unpack (only .tar.gz, .tgz and .zip are), so it was not installed; name another file with assetName.`,
       );
@@ -602,6 +615,16 @@ export async function run(
     const dir = expandHome(args.installDir, deps.home);
     await Deno.mkdir(dir, { recursive: true });
     const target = `${dir.replace(/\/+$/, "")}/${picked.name}`;
+    // A name from an archive or the repo is a plain base name, but check the
+    // final path anyway: nothing is written outside installDir.
+    if (
+      !/^[\w][\w.+-]*$/.test(picked.name) ||
+      target.slice(0, target.lastIndexOf("/")) !== dir.replace(/\/+$/, "")
+    ) {
+      throw new Refusal(
+        `"${picked.name}" would be written outside ${args.installDir}, so it was not installed.`,
+      );
+    }
     const temp = `${
       dir.replace(/\/+$/, "")
     }/.${picked.name}.verified-install-${crypto.randomUUID()}`;
@@ -674,7 +697,7 @@ interface MethodContext {
 /** The `@puddleworks/verified-install` model: one `run` method that writes one result. */
 export const model = {
   type: "@puddleworks/verified-install",
-  version: "2026.12.22.1",
+  version: "2026.12.22.2",
   globalArguments: GlobalArgsSchema,
   upgrades: [
     {
@@ -689,6 +712,14 @@ export const model = {
       toVersion: "2026.12.22.1",
       description:
         "Refuse bare compressed files, time-limit the version and gh commands, log each run. No globalArguments changes.",
+      upgradeAttributes: (
+        old: Record<string, unknown>,
+      ): Record<string, unknown> => old,
+    },
+    {
+      toVersion: "2026.12.22.2",
+      description:
+        "Refuse binary names that leave installDir and more packaged formats; kill timed-out commands. No globalArguments changes.",
       upgradeAttributes: (
         old: Record<string, unknown>,
       ): Record<string, unknown> => old,
