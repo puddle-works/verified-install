@@ -24,7 +24,41 @@ jobs:
     uses: puddle-works/puddle-tooling/.github/workflows/guardrails-check.yml@v0.1.1
     with:
       tooling-ref: v0.1.1
+  # The dry run refuses a version that is already published, so after a
+  # release it would fail on main until the next bump. Skip it only when the
+  # manifest version is exactly the registry's latest; any other answer from
+  # the registry fails this job, and every other dry-run failure still fails.
+  published:
+    runs-on: ubuntu-24.04
+    outputs:
+      already: ${{ steps.check.outputs.already }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - id: check
+        run: |
+          set -eu
+          name=$(sed -n 's/^name: *"\(.*\)"$/\1/p' manifest.yaml)
+          version=$(sed -n 's/^version: *"\(.*\)"$/\1/p' manifest.yaml)
+          [ -n "$name" ] && [ -n "$version" ] || { echo "::error::could not read name and version from manifest.yaml"; exit 1; }
+          encoded=$(printf '%s' "$name" | sed 's/@/%40/g; s#/#%2F#g')
+          code=$(curl -sS -o latest.json -w '%{http_code}' "https://swamp-club.com/api/v1/extensions/${encoded}/latest")
+          if [ "$code" = 404 ]; then
+            latest=""
+          elif [ "$code" = 200 ]; then
+            latest=$(jq -r '.latestVersion // ""' latest.json)
+          else
+            echo "::error::the registry answered $code for $name"; exit 1
+          fi
+          if [ "$latest" = "$version" ]; then
+            echo "::notice::$name $version is already published; skipping the publish dry run."
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$name $version is not published (registry latest: ${latest:-none}); running the dry run."
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
   publish:
+    needs: published
+    if: needs.published.outputs.already != 'true'
     uses: puddle-works/puddle-tooling/.github/workflows/publish.yml@v0.1.1
     with:
       visibility: public # must equal visibility: in manifest.yaml
