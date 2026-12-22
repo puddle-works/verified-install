@@ -43,3 +43,6 @@ limit, after the install had already happened.
   refuses the group signal; the command itself is still killed and the result
   still returns on time, but a child it forked can be left running.
 - A child that starts its own process group escapes the group signal.
+- A command that exits normally within its limit is never timed out, so a
+  daemon it started in the background keeps running after the run. The group
+  is only signalled when the time limit is hit.
