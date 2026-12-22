@@ -1,0 +1,61 @@
+{
+  "criteria": [
+    {
+      "id": "AC1",
+      "tests": [
+        "AC1: installs bd from steveyegge/beads v1.3.4, verified, and records it"
+      ]
+    },
+    {
+      "id": "AC2",
+      "tests": [
+        "AC2: installs deno from denoland/deno v2.9.7 via its .sha256sum",
+        "AC2: on linux/x86_64 it picks the linux deno zip"
+      ]
+    },
+    {
+      "id": "AC3",
+      "tests": [
+        "AC3: refuses the tag \"latest\" before any download",
+        "AC3: refuses the tag \"LATEST\" before any download",
+        "AC3: refuses the tag \"^1.2\" before any download",
+        "AC3: refuses the tag \"~1.2\" before any download",
+        "AC3: refuses the tag \">=1.0\" before any download",
+        "AC3: refuses the tag \"1.x\" before any download",
+        "AC3: refuses the tag \"1.2.X\" before any download",
+        "AC3: refuses the tag \"1.*\" before any download",
+        "AC3: refuses the tag \"1 || 2\" before any download",
+        "AC3: refuses a tag the repository has no release for",
+        "AC3: an exact tag with an x in it is not taken for a range"
+      ]
+    },
+    {
+      "id": "AC4",
+      "tests": [
+        "AC4: refuses bytes that do not match the checksum, and installs nothing",
+        "AC4: refuses a release with no checksum file, even though GitHub lists a digest",
+        "AC4: refuses when the checksums file does not list the asset"
+      ]
+    },
+    {
+      "id": "AC5",
+      "tests": [
+        "AC5: a failed attestation refuses the install and leaves the directory unchanged",
+        "AC5: with no attestation (404) it records none and installs",
+        "AC5: an empty attestation list counts as none",
+        "AC5: a failed attestation lookup refuses rather than saying none",
+        "AC5: every known type must verify: SLSA passing does not cover a failing release attestation",
+        "AC5: attestations of unknown types only are refused",
+        "AC5: a SHA-512 checksums file still finds the attestation by SHA-256",
+        "AC1: installs bd from steveyegge/beads v1.3.4, verified, and records it",
+        "AC2: installs deno from denoland/deno v2.9.7 via its .sha256sum"
+      ]
+    },
+    {
+      "id": "AC6",
+      "tests": [
+        "AC6: installing twice leaves the same binary and writes two records"
+      ]
+    }
+  ]
+}

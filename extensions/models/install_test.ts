@@ -21,11 +21,14 @@ import {
 import { TarStream, type TarStreamInput } from "jsr:@std/tar@0.1.10/tar-stream";
 import {
   type Deps,
+  GH_TIMEOUT_MS,
   type InstallRecord,
   model,
   run,
   RunArgsSchema,
+  VERSION_TIMEOUT_MS,
 } from "./verified_install.ts";
+import { runCmd } from "./_lib/github_release.ts";
 
 const API = "https://api.example";
 const DL = "https://dl.example";
@@ -144,8 +147,15 @@ interface Route {
 
 interface Fake {
   deps: Deps;
+  /** Each fake's temp directory is removed when its `await using` ends. */
+  [Symbol.asyncDispose]: () => Promise<void>;
   fetched: string[];
-  commands: Array<{ bin: string; args: string[]; fileExisted: boolean }>;
+  commands: Array<{
+    bin: string;
+    args: string[];
+    fileExisted: boolean;
+    timeoutMs?: number;
+  }>;
   dir: string;
 }
 
@@ -159,6 +169,7 @@ async function fake(
   opts: {
     ghCodes?: Record<string, number>;
     versionOut?: string;
+    versionTimedOut?: boolean;
     platform?: { os: string; arch: string };
   } = {},
 ): Promise<Fake> {
@@ -172,7 +183,7 @@ async function fake(
     platform: opts.platform ?? { os: "Darwin", arch: "arm64" },
     fetch: (url: string) => {
       fetched.push(url);
-      const r = routes[url];
+      const r = routes[url] ?? routes[url.split("?")[0]];
       if (!r) {
         return Promise.resolve(new Response("Not Found", { status: 404 }));
       }
@@ -186,7 +197,11 @@ async function fake(
         new Response(new Uint8Array(body), { status: r.status ?? 200 }),
       );
     },
-    run: async (bin: string, args: string[]) => {
+    run: async (
+      bin: string,
+      args: string[],
+      runOpts?: { timeoutMs?: number },
+    ) => {
       const file = bin === "gh"
         ? args.find((a) => a.startsWith("/") && !a.startsWith("/repos"))
         : bin;
@@ -194,16 +209,26 @@ async function fake(
       if (file) {
         fileExisted = await Deno.stat(file).then(() => true, () => false);
       }
-      commands.push({ bin, args, fileExisted });
+      commands.push({ bin, args, fileExisted, timeoutMs: runOpts?.timeoutMs });
       if (bin === "gh") {
         const sub = `${args[0]} ${args[1]}`;
         const code = opts.ghCodes?.[sub] ?? 0;
         return { stdout: "", stderr: code ? `${sub} failed` : "", code };
       }
+      if (opts.versionTimedOut) {
+        return { stdout: "", stderr: "timed out", code: 124, timedOut: true };
+      }
       return { stdout: opts.versionOut ?? "v 1.0.0\n", stderr: "", code: 0 };
     },
   };
-  return { deps, fetched, commands, dir };
+  return {
+    deps,
+    fetched,
+    commands,
+    dir,
+    [Symbol.asyncDispose]: () =>
+      Deno.remove(dir, { recursive: true }).catch(() => {}),
+  };
 }
 
 const BEADS_NAMES = [
@@ -335,7 +360,9 @@ function only(items: InstallRecord[]): InstallRecord {
 
 Deno.test("AC1: installs bd from steveyegge/beads v1.3.4, verified, and records it", async () => {
   const b = await beads();
-  const f = await fake(b.routes, { versionOut: "bd version 1.3.4 (abc)\n" });
+  await using f = await fake(b.routes, {
+    versionOut: "bd version 1.3.4 (abc)\n",
+  });
   const r = only(await run(args({}), {}, f.deps));
   const path = `${f.dir}/.local/bin/bd`;
   assertEquals(r.refused, false, r.reason);
@@ -368,12 +395,15 @@ Deno.test("AC1: installs bd from steveyegge/beads v1.3.4, verified, and records 
     bin: path,
     args: ["--version"],
     fileExisted: true,
+    timeoutMs: VERSION_TIMEOUT_MS,
   });
 });
 
 Deno.test("AC2: installs deno from denoland/deno v2.9.7 via its .sha256sum", async () => {
   const d = await deno();
-  const f = await fake(d.routes, { versionOut: "deno 2.9.7 (stable)\nv8 x\n" });
+  await using f = await fake(d.routes, {
+    versionOut: "deno 2.9.7 (stable)\nv8 x\n",
+  });
   const r = only(
     await run(args({ repo: "denoland/deno", tag: "v2.9.7" }), {}, f.deps),
   );
@@ -400,7 +430,9 @@ Deno.test("AC2: on linux/x86_64 it picks the linux deno zip", async () => {
   const linux = "deno-x86_64-unknown-linux-gnu.zip";
   d.routes[`${DL}/deno/${linux}`] = { body: d.archive };
   d.routes[`${DL}/deno/${linux}.sha256sum`] = { body: `${d.sum}  ${linux}\n` };
-  const f = await fake(d.routes, { platform: { os: "Linux", arch: "x86_64" } });
+  await using f = await fake(d.routes, {
+    platform: { os: "Linux", arch: "x86_64" },
+  });
   const r = only(
     await run(args({ repo: "denoland/deno", tag: "v2.9.7" }), {}, f.deps),
   );
@@ -423,7 +455,7 @@ for (
 ) {
   Deno.test(`AC3: refuses the tag ${JSON.stringify(tag)} before any download`, async () => {
     const b = await beads();
-    const f = await fake(b.routes);
+    await using f = await fake(b.routes);
     const r = only(await run(args({ tag }), {}, f.deps));
     assertEquals(r.refused, true);
     assertStringIncludes(r.reason, "exact release tag");
@@ -435,7 +467,7 @@ for (
 
 Deno.test("AC3: refuses a tag the repository has no release for", async () => {
   const b = await beads();
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({ tag: "v9.9.9" }), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, "no release tagged v9.9.9");
@@ -445,7 +477,7 @@ Deno.test("AC3: refuses a tag the repository has no release for", async () => {
 
 Deno.test("AC3: an exact tag with an x in it is not taken for a range", async () => {
   const b = await beads();
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({ tag: "v2.0.0-linux-x64" }), {}, f.deps));
   // It gets as far as asking GitHub for that release.
   assertEquals(f.fetched, [
@@ -457,7 +489,7 @@ Deno.test("AC3: an exact tag with an x in it is not taken for a range", async ()
 Deno.test("AC4: refuses bytes that do not match the checksum, and installs nothing", async () => {
   const b = await beads();
   b.routes[`${DL}/beads/${b.name}`] = { body: enc.encode("tampered") };
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, "does not match");
@@ -472,7 +504,7 @@ Deno.test("AC4: refuses a release with no checksum file, even though GitHub list
     .json as { assets: Array<{ name: string; digest: string }> };
   release.assets = release.assets.filter((a) => a.name !== "checksums.txt");
   for (const a of release.assets) a.digest = `sha256:${b.sum}`;
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, "publishes no checksum");
@@ -488,7 +520,7 @@ Deno.test("AC4: refuses when the checksums file does not list the asset", async 
   b.routes[`${DL}/beads/checksums.txt`] = {
     body: `${"a".repeat(64)}  beads_1.3.4_linux_amd64.tar.gz\n`,
   };
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, "publishes no checksum");
@@ -496,7 +528,9 @@ Deno.test("AC4: refuses when the checksums file does not list the asset", async 
 
 Deno.test("AC5: a failed attestation refuses the install and leaves the directory unchanged", async () => {
   const b = await beads();
-  const f = await fake(b.routes, { ghCodes: { "attestation verify": 1 } });
+  await using f = await fake(b.routes, {
+    ghCodes: { "attestation verify": 1 },
+  });
   await Deno.mkdir(`${f.dir}/.local/bin`, { recursive: true });
   await Deno.writeTextFile(`${f.dir}/.local/bin/bd`, "old bd");
   const r = only(await run(args({}), {}, f.deps));
@@ -509,7 +543,7 @@ Deno.test("AC5: a failed attestation refuses the install and leaves the director
 
 Deno.test("AC5: with no attestation (404) it records none and installs", async () => {
   const b = await beads({ attestations: null });
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, false, r.reason);
   assertEquals(r.attestation, "none");
@@ -521,7 +555,7 @@ Deno.test("AC5: with no attestation (404) it records none and installs", async (
 
 Deno.test("AC5: an empty attestation list counts as none", async () => {
   const b = await beads({ attestations: [] });
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.attestation, "none");
 });
@@ -529,7 +563,7 @@ Deno.test("AC5: an empty attestation list counts as none", async () => {
 Deno.test("AC5: a failed attestation lookup refuses rather than saying none", async () => {
   for (const status of [500, 403, 429]) {
     const b = await beads({ attestationStatus: status });
-    const f = await fake(b.routes);
+    await using f = await fake(b.routes);
     const r = only(await run(args({}), {}, f.deps));
     assertEquals(r.refused, true, `status ${status}`);
     assertStringIncludes(r.reason, `${status}`);
@@ -539,7 +573,9 @@ Deno.test("AC5: a failed attestation lookup refuses rather than saying none", as
 
 Deno.test("AC5: every known type must verify: SLSA passing does not cover a failing release attestation", async () => {
   const b = await beads({ attestations: [SLSA, RELEASE] });
-  const f = await fake(b.routes, { ghCodes: { "release verify-asset": 1 } });
+  await using f = await fake(b.routes, {
+    ghCodes: { "release verify-asset": 1 },
+  });
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, RELEASE);
@@ -548,7 +584,7 @@ Deno.test("AC5: every known type must verify: SLSA passing does not cover a fail
 
 Deno.test("AC5: attestations of unknown types only are refused", async () => {
   const b = await beads({ attestations: [SPDX] });
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, SPDX);
@@ -556,7 +592,7 @@ Deno.test("AC5: attestations of unknown types only are refused", async () => {
 
 Deno.test("AC5: a SHA-512 checksums file still finds the attestation by SHA-256", async () => {
   const b = await beads({ checksumAlgo: "SHA-512" });
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, false, r.reason);
   assertEquals(r.algorithm, "sha512");
@@ -566,7 +602,7 @@ Deno.test("AC5: a SHA-512 checksums file still finds the attestation by SHA-256"
 
 Deno.test("AC6: installing twice leaves the same binary and writes two records", async () => {
   const b = await beads();
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const writes: Array<Record<string, unknown>> = [];
   for (let i = 0; i < 2; i++) {
     await model.methods.run.execute(args({}), {
@@ -592,7 +628,7 @@ Deno.test("AC6: installing twice leaves the same binary and writes two records",
 Deno.test("the downloaded file is removed after the run, installed or refused", async () => {
   for (const ghCode of [0, 1]) {
     const b = await beads();
-    const f = await fake(b.routes, {
+    await using f = await fake(b.routes, {
       ghCodes: { "attestation verify": ghCode },
     });
     await run(args({}), {}, f.deps);
@@ -609,7 +645,7 @@ Deno.test("an archive with several executables and none named after the repo is 
       { path: "./bd-helper", body: "y", mode: 0o755 },
     ]),
   });
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, "bd, bd-helper");
@@ -627,7 +663,7 @@ Deno.test("an archive with a ../ entry is refused", async () => {
       { path: "../evil", body: "y", mode: 0o755 },
     ]),
   });
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(await run(args({}), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, "../evil");
@@ -636,7 +672,7 @@ Deno.test("an archive with a ../ entry is refused", async () => {
 
 Deno.test("an installDir that does not exist is created; an absolute one is used as given", async () => {
   const b = await beads();
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const target = `${f.dir}/deep/new/bin`;
   const r = only(await run(args({ installDir: target }), {}, f.deps));
   assertEquals(r.refused, false, r.reason);
@@ -652,7 +688,7 @@ Deno.test("assetName picks that file and versionArgs are passed as given", async
   b.routes[`${API}/repos/gastownhall/beads/attestations/sha256:${b.sum}`] = {
     json: { attestations: [attestation(SLSA)] },
   };
-  const f = await fake(b.routes);
+  await using f = await fake(b.routes);
   const r = only(
     await run(
       args({ assetName: other, versionArgs: "version --short" }),
@@ -666,9 +702,131 @@ Deno.test("assetName picks that file and versionArgs are passed as given", async
 });
 
 Deno.test("a repo that is not owner/name is refused before any request", async () => {
-  const f = await fake({});
+  await using f = await fake({});
   const r = only(await run(args({ repo: "beads" }), {}, f.deps));
   assertEquals(r.refused, true);
   assertStringIncludes(r.reason, "owner/name");
   assertEquals(f.fetched, []);
+});
+
+/** A release of one asset, `name`, holding `bytes`, with a checksums file and no attestation. */
+async function single(name: string, bytes: Uint8Array) {
+  const sum = await sha(bytes);
+  const routes: Record<string, Route> = {
+    [`${API}/repos/acme/tool/releases/tags/v1.0.0`]: {
+      json: {
+        tag_name: "v1.0.0",
+        html_url: "https://github.com/acme/tool/releases/tag/v1.0.0",
+        assets: [name, "checksums.txt"].map((n) => ({
+          name: n,
+          browser_download_url: `${DL}/tool/${n}`,
+        })),
+      },
+    },
+    [`${DL}/tool/${name}`]: { body: bytes },
+    [`${DL}/tool/checksums.txt`]: { body: `${sum}  ${name}\n` },
+  };
+  return routes;
+}
+
+const toolArgs = (over: Record<string, unknown> = {}) =>
+  RunArgsSchema.parse({ repo: "acme/tool", tag: "v1.0.0", ...over });
+
+Deno.test("a raw (non-archive) asset is installed as is, under the repo name, mode 755", async () => {
+  const bytes = enc.encode("#!raw tool binary");
+  const name = "tool_1.0.0_darwin_arm64";
+  await using f = await fake(await single(name, bytes));
+  const r = only(await run(toolArgs({ assetName: name }), {}, f.deps));
+  assertEquals(r.refused, false, r.reason);
+  assertEquals(r.installPath, `${f.dir}/.local/bin/tool`);
+  assertEquals(await Deno.readFile(r.installPath), bytes);
+  assertEquals((await Deno.stat(r.installPath)).mode! & 0o777, 0o755);
+  // With binary set, the raw file takes that name instead.
+  const named = only(
+    await run(toolArgs({ assetName: name, binary: "tl" }), {}, f.deps),
+  );
+  assertEquals(named.installPath, `${f.dir}/.local/bin/tl`);
+});
+
+Deno.test("a bare .gz asset is refused, not installed as a binary", async () => {
+  const name = "tool_1.0.0_linux_amd64.gz";
+  const gz = new Uint8Array(
+    await new Response(
+      new Blob([enc.encode("binary")]).stream().pipeThrough(
+        new CompressionStream("gzip"),
+      ),
+    ).arrayBuffer(),
+  );
+  await using f = await fake(await single(name, gz));
+  const r = only(await run(toolArgs({ assetName: name }), {}, f.deps));
+  assertEquals(r.refused, true);
+  assertStringIncludes(r.reason, name);
+  assertStringIncludes(r.reason, "cannot unpack");
+  assertEquals(await listDir(`${f.dir}/.local/bin`), []);
+  // The same goes for a .gz picked automatically for the platform.
+  const auto = only(
+    await run(toolArgs(), {}, {
+      ...f.deps,
+      platform: { os: "Linux", arch: "x86_64" },
+    }),
+  );
+  assertEquals(auto.refused, true, auto.reason);
+  assertEquals(await listDir(`${f.dir}/.local/bin`), []);
+});
+
+Deno.test("the version command and gh checks run with time limits", async () => {
+  const b = await beads();
+  await using f = await fake(b.routes);
+  const r = only(await run(args({}), {}, f.deps));
+  assertEquals(r.refused, false, r.reason);
+  for (const c of f.commands.filter((c) => c.bin === "gh")) {
+    assertEquals(c.timeoutMs, GH_TIMEOUT_MS);
+  }
+  assertEquals(f.commands.at(-1)!.timeoutMs, VERSION_TIMEOUT_MS);
+});
+
+Deno.test("a version command that times out is recorded as such; the install stands", async () => {
+  const b = await beads();
+  await using f = await fake(b.routes, { versionTimedOut: true });
+  const r = only(await run(args({}), {}, f.deps));
+  assertEquals(r.refused, false, r.reason);
+  assertStringIncludes(r.versionOutput, "did not finish within 10 s");
+  assertStringIncludes(r.line, "did not finish within 10 s");
+  assertEquals(await Deno.readTextFile(r.installPath), "#!bd binary");
+});
+
+Deno.test("the attestation lookup asks for 100 per page", async () => {
+  const b = await beads();
+  await using f = await fake(b.routes);
+  await run(args({}), {}, f.deps);
+  const lookup = f.fetched.find((u) => u.includes("/attestations/"))!;
+  assertMatch(lookup, /\?per_page=100$/);
+});
+
+Deno.test("runCmd stops a command at its time limit and closes stdin", async () => {
+  const started = Date.now();
+  const slow = await runCmd("sleep", ["30"], { timeoutMs: 200 });
+  assertEquals(slow.timedOut, true);
+  assertEquals(slow.code, 124);
+  assert(Date.now() - started < 10_000);
+  // cat reads stdin: with stdin closed it ends at once.
+  const cat = await runCmd("cat", [], { timeoutMs: 5_000 });
+  assertEquals(cat.timedOut, undefined);
+  assertEquals(cat.code, 0);
+});
+
+Deno.test("each run logs its start and its answer", async () => {
+  const b = await beads();
+  await using f = await fake(b.routes);
+  const logged: string[] = [];
+  await model.methods.run.execute(args({}), {
+    globalArgs: {},
+    logger: {
+      info: (msg, props) =>
+        logged.push(msg.replace(/\{(\w+)\}/g, (_, k) => String(props?.[k]))),
+    },
+    writeResource: (_s, name) => Promise.resolve({ name }),
+  }, f.deps);
+  assertEquals(logged[0], "Installing steveyegge/beads at v1.3.4");
+  assertStringIncludes(logged[1], "Installed bd from steveyegge/beads v1.3.4");
 });

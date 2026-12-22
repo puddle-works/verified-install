@@ -537,27 +537,55 @@ export function githubHeaders(
   return headers;
 }
 
+/** What a command runner returns: decoded output, exit code, and whether it hit its time limit. */
+export interface CommandResult {
+  stdout: string;
+  stderr: string;
+  code: number;
+  timedOut?: boolean;
+}
+
 /** A command runner returning decoded stdout/stderr and the exit code. */
 export type CommandRunner = (
   bin: string,
   args: string[],
-) => Promise<{ stdout: string; stderr: string; code: number }>;
+  opts?: { timeoutMs?: number },
+) => Promise<CommandResult>;
 
-/** Run a command, capturing stdout/stderr; a missing binary is code 127. */
+/**
+ * Run a command, capturing stdout/stderr; a missing binary is code 127. Stdin
+ * is closed, so a command waiting for input sees end of file. With
+ * `timeoutMs`, a command still running then is sent SIGTERM and the result is
+ * code 124 with `timedOut` set.
+ */
 export async function runCmd(
   bin: string,
   args: string[],
-): Promise<{ stdout: string; stderr: string; code: number }> {
+  opts: { timeoutMs?: number } = {},
+): Promise<CommandResult> {
+  const signal = opts.timeoutMs === undefined
+    ? undefined
+    : AbortSignal.timeout(opts.timeoutMs);
   try {
     // only sources for the host platform and the gh token; argv is fixed by the
     // caller and never shell-interpolated (see README "External commands").
     // swamp-quality-ignore deno-command: `uname` and the optional `gh` CLI are the
     const proc = new Deno.Command(bin, {
       args,
+      stdin: "null",
       stdout: "piped",
       stderr: "piped",
+      signal,
     });
     const out = await proc.output();
+    if (signal?.aborted) {
+      return {
+        stdout: new TextDecoder().decode(out.stdout),
+        stderr: `timed out after ${opts.timeoutMs! / 1000} s`,
+        code: 124,
+        timedOut: true,
+      };
+    }
     return {
       stdout: new TextDecoder().decode(out.stdout),
       stderr: new TextDecoder().decode(out.stderr),

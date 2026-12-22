@@ -42,13 +42,19 @@ before installing, because it writes to `~/.local/bin`.
    server error) is refused, never taken for "none".
 5. The binary is the file named in `binary`, or else the one named after the
    repository, or else the archive's only executable. Archives with absolute
-   or `..` paths are refused.
+   or `..` paths are refused. Only `.tar.gz`, `.tgz` and `.zip` are unpacked;
+   any other file is installed as it is, except a bare compressed file
+   (`.gz`, `.xz`, `.bz2`, `.zst`, `.tar`, `.7z`, `.rar`), which is refused.
 6. It is written to the install directory (created if missing) as a temp file,
    made 755 and renamed into place, so a failure leaves the directory as it
-   was. Its version command's output is recorded.
+   was. Its version command's output is recorded. The version command gets
+   no input and 10 seconds; one that runs longer is stopped and recorded as
+   timed out, and the install stands. Each `gh` attestation check gets 2
+   minutes.
 
 A refused install is a record with `refused: true` and the reason, not a failed
 step: the workflow run succeeds and the record says why nothing was installed.
+Each run logs the repository and tag it starts on, and its one-line answer.
 
 ## For the builder
 
@@ -83,7 +89,7 @@ Test it:
 ```bash
 DENO=$(swamp doctor extensions --json | jq -r '.denoPath')
 $DENO check extensions/models/*.ts
-$DENO test --allow-read --allow-write extensions/models/
+$DENO test --allow-read --allow-write --allow-run=sleep,cat extensions/models/
 ```
 
 CI (`.github/workflows/ci.yml`) runs the tests and a publish dry run. The

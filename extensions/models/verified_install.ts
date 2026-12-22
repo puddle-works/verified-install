@@ -137,6 +137,10 @@ export function realDeps(): Deps {
 const USER_AGENT = "puddleworks-verified-install/1.0";
 const SLSA_PROVENANCE = "https://slsa.dev/provenance/";
 const RELEASE_ATTESTATION = "https://in-toto.io/attestation/release/";
+/** How long the installed binary's version command may run. */
+export const VERSION_TIMEOUT_MS = 10_000;
+/** How long one `gh` attestation check may run. */
+export const GH_TIMEOUT_MS = 120_000;
 
 /** Why an install stopped, said to the person; nothing has been installed. */
 class Refusal extends Error {}
@@ -312,7 +316,16 @@ async function pickBinary(
   const lower = asset.toLowerCase();
   const isTar = lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
   const isZip = lower.endsWith(".zip");
-  if (!isTar && !isZip) return { name: binary || repoName, data: bytes };
+  if (!isTar && !isZip) {
+    // A bare .gz is compressed, not a binary: installing its bytes would leave
+    // a file that cannot run.
+    if (/\.(gz|bz2|xz|zst|7z|rar|tar)$/.test(lower)) {
+      throw new Refusal(
+        `${asset} is a compressed file this cannot unpack (only .tar.gz, .tgz and .zip are), so it was not installed; name another file with assetName.`,
+      );
+    }
+    return { name: binary || repoName, data: bytes };
+  }
   const keep = (m: Member) =>
     binary ? m.base === binary : m.base === repoName || m.executable;
   const members = isTar
@@ -522,7 +535,7 @@ export async function run(
     // Attestations are keyed by SHA-256 whatever the checksums file used.
     const digest = webAlgo === "SHA-256" ? actual : await sha256Hex(bytes);
     const attRes = await deps.fetch(
-      `${deps.apiBase}/repos/${canonical}/attestations/sha256:${digest}`,
+      `${deps.apiBase}/repos/${canonical}/attestations/sha256:${digest}?per_page=100`,
       {
         headers: githubHeaders(
           USER_AGENT,
@@ -572,7 +585,7 @@ export async function run(
         const argv = type.startsWith(SLSA_PROVENANCE)
           ? ["attestation", "verify", file, "--repo", canonical]
           : ["release", "verify-asset", args.tag, file, "--repo", canonical];
-        const out = await deps.run("gh", argv);
+        const out = await deps.run("gh", argv, { timeoutMs: GH_TIMEOUT_MS });
         if (out.code !== 0) {
           throw new Refusal(
             `${asset.name}'s ${type} attestation did not verify (${
@@ -610,8 +623,13 @@ export async function run(
     const version = await deps.run(
       target,
       args.versionArgs.split(/\s+/).filter(Boolean),
+      { timeoutMs: VERSION_TIMEOUT_MS },
     );
-    record.versionOutput = version.stdout.trim() || version.stderr.trim();
+    record.versionOutput = version.timedOut
+      ? `the version command did not finish within ${
+        VERSION_TIMEOUT_MS / 1000
+      } s`
+      : version.stdout.trim() || version.stderr.trim();
     record.line =
       `Installed ${picked.name} from ${args.repo} ${args.tag} into ${args.installDir}: checksum verified (${record.algorithm}), attestation ${
         record.attestation === "verified" ? "verified" : "none found"
@@ -645,6 +663,7 @@ export const behaviour = { run };
 
 interface MethodContext {
   globalArgs: GlobalArgs;
+  logger?: { info: (message: string, props?: Record<string, unknown>) => void };
   writeResource: (
     specName: string,
     name: string,
@@ -655,8 +674,26 @@ interface MethodContext {
 /** The `@puddleworks/verified-install` model: one `run` method that writes one result. */
 export const model = {
   type: "@puddleworks/verified-install",
-  version: "2026.11.29.2",
+  version: "2026.12.22.1",
   globalArguments: GlobalArgsSchema,
+  upgrades: [
+    {
+      toVersion: "2026.11.29.2",
+      description:
+        "Result items are typed install records. Never published; no globalArguments changes.",
+      upgradeAttributes: (
+        old: Record<string, unknown>,
+      ): Record<string, unknown> => old,
+    },
+    {
+      toVersion: "2026.12.22.1",
+      description:
+        "Refuse bare compressed files, time-limit the version and gh commands, log each run. No globalArguments changes.",
+      upgradeAttributes: (
+        old: Record<string, unknown>,
+      ): Record<string, unknown> => old,
+    },
+  ],
   resources: {
     result: {
       description:
@@ -672,10 +709,17 @@ export const model = {
         "Install a CLI from a GitHub repository's release at an exact tag, only after its checksum matches and its GitHub attestation, when one exists, verifies, and record what was installed.",
       arguments: RunArgsSchema,
       execute: async (args: RunArgs, context: MethodContext, deps?: Deps) => {
+        context.logger?.info("Installing {repo} at {tag}", {
+          repo: args.repo,
+          tag: args.tag,
+        });
         // Only tests pass deps; swamp calls execute with two arguments.
         const items = deps
           ? await behaviour.run(args, context.globalArgs, deps)
           : await behaviour.run(args, context.globalArgs);
+        for (const item of items) {
+          context.logger?.info("{line}", { line: item.line });
+        }
         const result: Result = { args, items, ranAt: new Date().toISOString() };
         const handle = await context.writeResource("result", "result", result);
         return { dataHandles: [handle] };
