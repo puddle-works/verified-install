@@ -30,6 +30,7 @@ jobs:
   # the registry fails this job, and every other dry-run failure still fails.
   published:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       already: ${{ steps.check.outputs.already }}
     steps:
@@ -41,7 +42,7 @@ jobs:
           version=$(sed -n 's/^version: *"\(.*\)"$/\1/p' manifest.yaml)
           [ -n "$name" ] && [ -n "$version" ] || { echo "::error::could not read name and version from manifest.yaml"; exit 1; }
           encoded=$(printf '%s' "$name" | sed 's/@/%40/g; s#/#%2F#g')
-          code=$(curl -sS -o latest.json -w '%{http_code}' "https://swamp-club.com/api/v1/extensions/${encoded}/latest")
+          code=$(curl -sS --max-time 30 -o latest.json -w '%{http_code}' "https://swamp-club.com/api/v1/extensions/${encoded}/latest")
           if [ "$code" = 404 ]; then
             latest=""
           elif [ "$code" = 200 ]; then

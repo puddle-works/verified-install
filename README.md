@@ -99,11 +99,13 @@ $DENO test --allow-read --allow-write --allow-run extensions/models/
 
 CI (`.github/workflows/ci.yml`) runs the tests and a publish dry run. The
 dry run needs two repository secrets, `SWAMP_API_KEY` and
-`SWAMP_SIGNIN_TOKEN`: `swamp auth token create` prints both. When the
-manifest version is exactly the registry's latest published version, the dry
-run is skipped with an "already published" notice, since it would only refuse
-the existing version; any other registry answer still runs it, and a registry
-error fails CI.
+`SWAMP_SIGNIN_TOKEN`: `swamp auth token create` prints both. Before the dry
+run, CI asks the registry for the extension's latest published version (30 s
+limit):
+- a 200 whose latest version is exactly the manifest version skips the dry run
+  with an "already published" notice, since it would only refuse that version;
+- a 404, or a 200 with a different or missing version, runs the dry run;
+- any other answer, or no answer, fails CI.
 
 ## Decisions
 
